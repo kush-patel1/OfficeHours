@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Device link{% endblock %}
+{% block body %}
+<article class="narrow">
+  <p class="crumbs"><a href="{{ url_for('mine') }}">My bookings</a></p>
+  <h1>Open on another device</h1>
+  <p class="lede">
+    Paste this link into the other browser. It signs that browser in once, then
+    stops working &mdash; it is good for a single use and expires in {{ ttl }} minutes.
+  </p>
+  <p class="note"><code>{{ link }}</code></p>
+  <p class="help">Do not share it: anyone who opens it before you do gets signed in as you.</p>
+</article>
+{% endblock %}

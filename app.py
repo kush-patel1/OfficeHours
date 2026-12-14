@@ -10,9 +10,12 @@ from seed import seed
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "officehours-dev-secret")
-app.config["SESSION_COOKIE_HTTPONLY"] = False
-app.config["SESSION_COOKIE_SAMESITE"] = None
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_NAME"] = "hold_flash"
+
+# How long a device-handoff code stays valid before it must be re-issued.
+HANDOFF_TTL_MINUTES = 5
 
 
 def current_user():
@@ -34,7 +37,10 @@ def login_required(fn):
 def load_user():
     init_db()
     seed()
-    token = request.args.get("sid") or request.cookies.get("hold_session")
+    # Authenticate ONLY from the session cookie. Never from the query string:
+    # a token in a URL leaks through browser history, Referer headers, proxy
+    # and server logs, and any shared/bookmarked link.
+    token = request.cookies.get("hold_session")
     g.user = None
     g.session_token = None
     if not token:
@@ -60,8 +66,9 @@ def persist_session_cookie(response):
         response.set_cookie(
             "hold_session",
             g.session_token,
-            httponly=False,
-            samesite=None,
+            httponly=True,            # keep JavaScript from reading the token
+            samesite="Lax",           # don't send it on cross-site requests
+            secure=request.is_secure,  # HTTPS-only once deployed behind TLS
             path="/",
             max_age=60 * 60 * 24 * 14,
         )
@@ -260,7 +267,51 @@ def mine():
         (current_user()["id"],),
     ).fetchall()
     conn.close()
-    return render_template("mine.html", bookings=bookings, sid=g.session_token)
+    return render_template("mine.html", bookings=bookings)
+
+
+@app.post("/handoff")
+@login_required
+def create_handoff():
+    """Mint a single-use, short-lived code so the signed-in user can open a
+    session on another device WITHOUT ever putting their real session token
+    in a URL."""
+    code = secrets.token_urlsafe(24)
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO handoffs (code, user_id) VALUES (?, ?)",
+        (code, current_user()["id"]),
+    )
+    conn.commit()
+    conn.close()
+    link = url_for("use_handoff", code=code, _external=True)
+    return render_template("handoff.html", link=link, ttl=HANDOFF_TTL_MINUTES)
+
+
+@app.get("/handoff/<code>")
+def use_handoff(code):
+    """Redeem a handoff code on a new device. The code is valid once and only
+    for a few minutes; redeeming it starts a brand-new session here."""
+    conn = get_db()
+    row = conn.execute(
+        """
+        SELECT user_id FROM handoffs
+        WHERE code = ?
+          AND used_at IS NULL
+          AND created_at >= datetime('now', ?)
+        """,
+        (code, f"-{HANDOFF_TTL_MINUTES} minutes"),
+    ).fetchone()
+    if not row:
+        conn.close()
+        flash("That device link is invalid or has expired. Create a new one from My bookings.")
+        return redirect(url_for("login"))
+    conn.execute("UPDATE handoffs SET used_at = datetime('now') WHERE code = ?", (code,))
+    conn.commit()
+    conn.close()
+    g.session_token = create_session(row["user_id"])
+    flash("Signed in on this device.")
+    return redirect(url_for("mine"))
 
 
 @app.get("/bookings/<int:booking_id>")

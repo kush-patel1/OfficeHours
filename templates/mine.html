@@ -18,9 +18,9 @@
       {% endfor %}
     </ul>
   {% endif %}
-  <p class="help">
-    Device handoff:
-    <a href="{{ url_for('mine', sid=sid) }}">open my bookings on this browser</a>
-  </p>
+  <form class="help" method="post" action="{{ url_for('create_handoff') }}">
+    <span>Using another computer or phone? </span>
+    <button type="submit">Create a one-time device link</button>
+  </form>
 </section>
 {% endblock %}
