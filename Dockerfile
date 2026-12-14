@@ -11,4 +11,5 @@ ENV PORT=3000
 ENV SECRET_KEY=officehours-dev-secret
 EXPOSE 3000
 
-CMD ["gunicorn", "--bind", "0.0.0.0:3000", "app:app"]
+# Shell form so $PORT (injected by Render/Fly/Railway) is honored; 3000 locally.
+CMD gunicorn --bind 0.0.0.0:${PORT:-3000} app:app
